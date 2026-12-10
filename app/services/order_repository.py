@@ -129,7 +129,17 @@ class OrderRepository:
         return rows, next_cursor
 
     async def update_status(self, order_id: UUID, target: OrderStatus) -> Order:
-        order = await self.get(order_id)
+        # Lock the row while checking the transition: without it, a concurrent cancel and
+        # confirm both read PENDING and both pass the _TRANSITIONS check.
+        order = await self.session.get(
+            Order,
+            order_id,
+            options=[selectinload(Order.items)],
+            with_for_update=True,
+            populate_existing=True,
+        )
+        if order is None:
+            raise OrderNotFound(str(order_id))
         if target.value not in _TRANSITIONS[order.status]:
             raise InvalidStatusTransition(order.status, target.value)
         order.status = target.value
